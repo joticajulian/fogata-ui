@@ -6,7 +6,7 @@
 	import { approvedPools, connectedAddress, env, ownedPools, submittedPools, user, wallet } from '$lib/stores.js';
 	import { onDestroy, onMount } from 'svelte';
 	import PoolCreator from '$lib/PoolCreator.svelte';
-	import { pobWrite, populateOwnedPools, updateStoredObjectFormats, updateUsers, loadFogataPools, poolsWrite, readPoolsOwner, userIsPoolsOwner, intervalDisplayFormat, balanceTooltipFormat, poolRead, cacheSystemContractAddresses } from '$lib/utils';
+	import { pobWrite, populateOwnedPools, updateStoredObjectFormats, updateUsers, loadFogataPools, poolsWrite, readPoolsOwner, userIsPoolsOwner, intervalDisplayFormat, balanceTooltipFormat, cacheSystemContractAddresses, refreshPools } from '$lib/utils';
 	import PoolListElement from '$lib/PoolListElement.svelte';
 	import type { KoinosNode } from '$lib/types';
 	import NodeElement from '$lib/NodeElement.svelte';
@@ -15,7 +15,7 @@
 	import Faqs from '$lib/Faqs.svelte';
 	import ReservedKoinEditor from '$lib/ReservedKoinEditor.svelte';
 
-	let timer: NodeJS.Timer;
+	let mounted = false;
   let debounceTimer: NodeJS.Timer;
   let poolEditor: any = null;
   let nodeEditor: any = null;
@@ -37,7 +37,7 @@
 
   // don’t react to event unless events have paused for more than 200ms
   function debouncedChange(event: any = null) {
-    if (!timer) { return; } // not mounted yet
+    if (!mounted) { return; } // not mounted yet
     
     clearTimeout(debounceTimer);
 		debounceTimer = setTimeout(async () => {
@@ -56,37 +56,29 @@
     await loadFogataPools();
     
 		load();
-		timer = setInterval(() => {
-			load();
-		}, 30000);
+		mounted = true;
 	});
 	onDestroy(async () => {
-		clearInterval(timer);
+		clearTimeout(debounceTimer);
 	});
 
 	async function load() {
-		$approvedPools.forEach(pool => {
-			pool.refresh().then(() => {
-				$approvedPools = $approvedPools;
-			});
-		});
+    const poolsToRefresh = [...$approvedPools, ...$ownedPools];
     if (showSubmittedPools) {
-      $submittedPools.forEach(pool => {
-        pool.refresh().then(() => {
-          $submittedPools = $submittedPools;
-        });
-		});
+      poolsToRefresh.push(...$submittedPools);
     }
-    $ownedPools.forEach(pool => {
-			pool.refresh().then(() => {
-				$ownedPools = $ownedPools;
-        if ($user.address) {
-          poolRead(pool.address, "get_reserved_koin", {account: $user.address}).then((value) => {
-            pool.userReservedKoin = BigInt(value?.value || 0);
-          });
-        }
-			});
-    });
+    try {
+      await refreshPools(poolsToRefresh, {
+        userAddress: $user.address,
+        ownedAddresses: $ownedPools.map(pool => pool.address),
+      });
+      $approvedPools = $approvedPools;
+      $ownedPools = $ownedPools;
+      if (showSubmittedPools) {
+        $submittedPools = $submittedPools;
+      }
+    } catch (err) {
+    }
 		if ($user.address) {
 			$wallet.loadBalances($user.address).then(() => {
 				wallet.set($wallet);
@@ -151,7 +143,7 @@
     confirmModal.message = "Address: "+address+"\n\n"+
       "APY:   "+(p.apy * 100).toFixed(2)+"%\n"+
       "Operator fee:   "+((p.beneficiariesPercentage() - p.sponsorsPercentage()) / 1000).toFixed(2)+"%\n"+
-      "Sponsors contribution:   "+(p.sponsorsPercentage() / 1000).toFixed(2)+"%\n"+
+      "Vapor allocation:   "+(p.sponsorsPercentage() / 1000).toFixed(2)+"%\n"+
       "Total pool fee:   "+(p.beneficiariesPercentage() / 1000).toFixed(2)+"%\n"+
       "Minimum reburn period:   "+intervalDisplayFormat(p.parameters.payment_period)+"\n"+
       "VHP:   "+balanceTooltipFormat(p.wallet.balances.vhp)+"\n"+
@@ -255,7 +247,7 @@
             <div class="mt-4">
               <div class="flex mt-2"><div class="text-2xl">✅</div><div class="ml-3">Look for independant pools to promote decentralization.</div></div>
               <div class="flex mt-2"><div class="text-2xl">🗳️</div><div class="ml-3">Select a pool that will vote responsibly for governance decisions.  You can change your pool choice at any time.</div></div>
-              <div class="flex mt-2"><div class="text-2xl"><span class="inline-block w-6">{@html vaporLogo}</span></div><div class="ml-3">Some pools contribute more to the community.  These are near the top of the list.  A portion of your mining rewards will be in <span class="inline-block w-4">{@html vaporLogo}</span> VAPOR, the governance token for the Sponsors contract.</div></div>
+              <div class="flex mt-2"><div class="text-2xl"><span class="inline-block w-6">{@html vaporLogo}</span></div><div class="ml-3">Some pools previously paid part of their rewards as <span class="inline-block w-4">{@html vaporLogo}</span> VAPOR. If you still hold Vapor, you can claim it to recover the contributed KOIN.</div></div>
             </div>
           </div>
         </div>
@@ -325,10 +317,9 @@
       <div class="text-lg font-semibold mt-10">Your pools:</div>
       {#if $ownedPools.length == 0}
         <div class="mt-2">
-          Once your node is running, deploy a mining pool on Koinos in just a few steps.  Your pool will be listed here on Fogata if it qualifies.
+          If you already operate a Fogata pool, add it here using its address.
         </div>
         <div class="mt-3 flex gap-3 flex-wrap">
-          <button class="btn btn-secondary text-secondary-content h-8 min-h-8" on:click={() => {poolEditor.show()}}>Create pool</button>
           <button class="btn btn-secondary text-secondary-content h-8 min-h-8" on:click={() => {poolAdder.show()}}>Add existing pool</button>
         </div>
       {:else}
@@ -349,7 +340,6 @@
           {/each}
         </div> 
         <div class="mt-3 flex gap-3 flex-wrap">
-          <button class="btn btn-secondary text-secondary-content h-8 min-h-8" on:click={() => {poolEditor.show()}}>Create another pool</button>
           <button class="btn btn-secondary text-secondary-content h-8 min-h-8" on:click={() => {poolAdder.show()}}>Add existing pool</button>
         </div>
       {/if}
@@ -358,13 +348,13 @@
 
     <Card>
       <div class="flex flex-col gap-2">
-        <span class="text-lg font-semibold">Learn about the Sponsors program</span>
+        <span class="text-lg font-semibold">Sponsors program update</span>
       </div>
       <div class="mt-8">
-        <p>Many Fogata pools contribute a portion of their profits to the Sponsors program. This is a decentralized Koinos contract built to benefit the Koinos community by assisting new applications. By participating in a contributing pool, or by contributing directly, you will receive the Sponsors token, called Vapor.</p>
+        <p>The Sponsors program is no longer active. It has been replaced by the Koinos Fund System, which is funded by the blockchain itself and serves the same purpose of supporting the Koinos community. If you still hold Vapor, you can claim it to recover the KOIN that was contributed.</p>
       </div>
       <div class="mt-8">
-        <a class="btn btn-secondary text-secondary-content h-8 min-h-8" href="sponsors">View and contribute</a>
+        <a class="btn btn-secondary text-secondary-content h-8 min-h-8" href="sponsors">Claim KOIN</a>
       </div>
     </Card>
   </section>
@@ -387,8 +377,8 @@
         a: "Pool operations are separated into payment periods.  You are always able to collect your share of Koin (and Vapor, if applicable) from the previous payment period.  If you do not collect your Koin, it is free to be be converted to VHP after the current payment period concludes. Anyone may trigger this reburn."
       },
       {
-        q: "What is the Sponsors program?",
-        a: "Many Fogata pools contribute a portion of their profits to the Sponsors program. This is a decentralized Koinos contract built to benefit the Koinos community by assisting new applications. By participating in a contributing pool, or by contributing directly, you will receive the Sponsors token, called Vapor."
+        q: "What happened to the Sponsors program?",
+        a: "The Sponsors program is no longer active. It has been replaced by the Koinos Fund System, which is funded by the blockchain itself and serves the same purpose of supporting the Koinos community. If you still hold Vapor, you can claim it to recover the KOIN that was contributed."
       },
 
     ]} />
@@ -398,7 +388,7 @@
 
 <!-- hide before onMount because modal flashes when loaded with any latency -->
 <!-- there’s a larger issue with some styles not being applied before first paint, but these modals are the most noticeable offender -->
-{#if timer}
+{#if mounted}
   <PoolCreator bind:this={poolEditor} ContractWasmBase64Power={data.contractWasmBase64HarbingerPower} contractWasmBase64={($env.testnet) ? data.contractWasmBase64Harbinger : data.contractWasmBase64}></PoolCreator>
 
   <InputsModal bind:this={nodeEditor}

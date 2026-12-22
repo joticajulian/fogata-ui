@@ -1,4 +1,4 @@
-import { balanceToFloat, getAccountRc, pobRead, poolRead, tokenBalanceOf, tokenTotalSupply, vaporBalanceOf } from "$lib/utils";
+import { balanceToFloat, loadWalletBalances, pobRead, poolRead, refreshPools, refreshSponsorsContract, tokenTotalSupply, type ApyGlobals } from "$lib/utils";
 import { env, user } from "$lib/stores";
 import { get } from "svelte/store";
 import { utils, type Abi } from "koilib";
@@ -30,14 +30,7 @@ export class Pool {
     public loaded: boolean = false
   ) { }
   public refresh = async () => {
-    await Promise.all([
-      this.wallet.loadBalances(this.address, false),
-      this.loadParameters(),
-      this.loadPublicKey(),
-      this.loadReservedKoin(),
-    ]);
-    await this.calculateApy();
-    this.loaded = true;
+    await refreshPools([this], { includeMana: true });
   }
   public loadParameters = async () => {
     this.parameters = await poolRead(this.address, "get_pool_params", {});
@@ -80,16 +73,21 @@ export class Pool {
     if (!this.loaded) { return PoolListingState.Unknown; } // probably not loaded, but also could have no beneficiaries
     return this.isListingEligible() ? PoolListingState.Eligible : PoolListingState.Ineligible;
   }
-  public calculateApy = async () => {
+  public calculateApy = async (globals?: ApyGlobals) => {
     // calculate apy
-		let totalKoin = await tokenTotalSupply(get(env).koin_address);
-		let totalVhp = await tokenTotalSupply(get(env).vhp_address);
+		let totalKoin = globals?.totalKoin ?? await tokenTotalSupply(get(env).koin_address);
+		let totalVhp = globals?.totalVhp ?? await tokenTotalSupply(get(env).vhp_address);
 
 		// from pob_producer.cpp:
 		// .quanta_per_block_interval = consensus_params.target_block_interval() / consensus_params.quantum_length()
 		// auto vhp = difficulty / _auxiliary_data->quanta_per_block_interval;
-		let pobConsensusParams = await pobRead("get_consensus_parameters");
-		let pobMetadata = await pobRead("get_metadata");
+		let pobConsensusParams = globals?.pobConsensusParams ?? await pobRead("get_consensus_parameters");
+		let pobMetadata = globals?.pobMetadata ?? await pobRead("get_metadata");
+		if (!pobConsensusParams || !pobMetadata?.difficulty) {
+			this.apy = 0;
+			this.sponsorsApy = 0;
+			return;
+		}
 		let difficultyHexString = "0x"+utils.toHexString(utils.decodeBase64url(pobMetadata.difficulty));
 		let difficulty = BigInt(difficultyHexString);
 		let quantaPerBlockInterval = BigInt(pobConsensusParams.target_block_interval / pobConsensusParams.quantum_length);
@@ -119,7 +117,7 @@ export class Pool {
 			totalApy = 0;	// don’t show apy if pool has no VHP (this should probably trigger a message somewhere with instructions how to make first deposit)
 		}
     let combinedBeneficiaryPercentage = 0;
-    this.parameters.beneficiaries.forEach((beneficiary: {address: string, percentage: number}) => {
+    (this.parameters.beneficiaries || []).forEach((beneficiary: {address: string, percentage: number}) => {
       combinedBeneficiaryPercentage += beneficiary.percentage ?? 0;
     });
     let beneficiaryPercentage = combinedBeneficiaryPercentage / 100000;
@@ -194,10 +192,7 @@ export class SponsorsContract {
     public totalSupply: bigint = BigInt(0)
   ) { }
   public refresh = async () => {
-    await Promise.all([
-      this.wallet.loadBalances(this.address, false),
-      this.loadTotalSupply(),
-    ]);
+    this.totalSupply = await refreshSponsorsContract(this.address, this.wallet);
     this.loaded = true;
   }
   public loadTotalSupply = async () => {
@@ -216,15 +211,7 @@ export class Wallet {
   ) { }
 
   public loadBalances = async (address: string, includeVapor = true) => {
-    // promises.all pattern should work well here
-    // let [someResult, anotherResult] = await Promise.all([someCall(), anotherCall()]);
-		this.balances.koin = await tokenBalanceOf(get(env).koin_address, address);
-		this.balances.vhp = await tokenBalanceOf(get(env).vhp_address, address);
-		this.balances.mana = BigInt(await getAccountRc(address)) || BigInt(0);
-		if (includeVapor) {
-      this.balances.vapor = await vaporBalanceOf(address);
-    }
-		Promise.resolve();
+    await loadWalletBalances(this, address, includeVapor);
 	}
 }
 

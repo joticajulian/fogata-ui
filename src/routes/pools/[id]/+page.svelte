@@ -5,8 +5,8 @@
 	import { approvedPools, wallet, pool, user, env, ownedPools, submittedPools } from '$lib/stores';
 	import { page } from '$app/stores';
 	import { onDestroy, onMount } from 'svelte';
-	import { cacheSystemContractAddresses, hideConnectionToast, loadFogataPools, poolRead, populateOwnedPools, readPoolsOwner, showConnectionToast, updateStoredObjectFormats, updateUsers } from '$lib/utils';
-	import { Pool, PoolState } from '$lib/types';
+	import { cacheSystemContractAddresses, hideConnectionToast, loadFogataPools, populateOwnedPools, readPoolsOwner, refreshPoolPage, showConnectionToast, updateStoredObjectFormats, updateUsers } from '$lib/utils';
+	import { Pool } from '$lib/types';
 
 	updateStoredObjectFormats();
 	populateOwnedPools();
@@ -29,40 +29,20 @@
 		load();
 		timer = setInterval(() => {
 			load();
-		}, 5000);
+		}, 15000);
 	});
 	onDestroy(async () => {
 		clearInterval(timer);
 	});
 
 	async function load() {
-
-		$pool.refresh().then(() => {
+		try {
+			await refreshPoolPage($pool, $wallet, $user.address);
 			$pool = $pool;
+			wallet.set($wallet);
 			hideConnectionToast();
-		}).catch(err => {
+		} catch (err) {
 			showConnectionToast();
-		});
-
-
-		poolRead($pool.address, "get_pool_state", {}).then((value) => {
-			// if this looks weird, it’s because properties with a value of "0" are ommited from response
-			$pool.state = {...new PoolState(), ...value};
-		});
-
-		if ($user.address) {
-			$wallet.loadBalances($user.address).then(() => {
-				wallet.set($wallet);
-			}).catch(err => {
-			});
-
-			poolRead($pool.address, "balance_of", { account: $user.address }).then((value) => {
-				$pool.userBalanceKoin = BigInt(value?.koin_amount ?? "0");
-				$pool.userBalanceVhp = BigInt(value?.vhp_amount ?? "0");
-				$pool.userBalanceVapor = BigInt(value?.vapor_amount ?? "0");
-				$pool.userBalance = $pool.userBalanceKoin + $pool.userBalanceVhp;
-			});
-			$pool.loadCollectKoinPreferences($user.address);
 		}
 	}
 </script>

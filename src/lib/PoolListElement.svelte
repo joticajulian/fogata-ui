@@ -1,10 +1,9 @@
 <script lang="ts">
-  import { EllipsisVertical, WarningSharp, CaretForward} from 'svelte-ionicons';
+  import { EllipsisVertical, CaretForward} from 'svelte-ionicons';
 	import { PoolListingState, type Pool } from './types';
 	import vaporLogo from '$lib/images/vapor-icon.svg?raw';
-	import { intervalDisplayFormat, balanceDisplayFormat } from './utils';
+	import { intervalDisplayFormat } from './utils';
 	import { fade, scale, slide } from 'svelte/transition';
-	import { env } from './stores';
   export let pool: Pool;
   export let owned: boolean = false;
   export let administered: boolean = false;
@@ -32,20 +31,10 @@
 
 <div class="flex flex-col p-4">
   <div class="flex gap-2 sm:gap-3 items-start">
-    <div class="relative w-12 pt-2">
+    <div class="w-12 pt-2">
       <a href="/pools/{pool.address}" class="flex-1 font-semibold flex justify-center items-center">
         <img  class="flex-none h-9 w-auto sm:h-12" src={pool.parameters?.image} alt="{pool.parameters?.name}" />
       </a>
-      {#if pool.parameters?.name && !pool.nodePublicKey}
-        <div class="absolute -top-[8px] -right-[6px] tooltip tooltip-right tooltip-warning before:w-48 before:content-[attr(data-tip)]" data-tip="This pool is not linked to a block producer, and its yield is zero">
-          <WarningSharp class="text-warning" size=24 />
-        </div>
-      {/if}
-      {#if pool.parameters?.name && pool.reservedKoin < $env.minimum_reserved_koin}
-        <div class="absolute -top-[8px] -right-[6px] tooltip tooltip-right tooltip-warning before:w-48 before:content-[attr(data-tip)]" data-tip="This pool has a reserved Koin balance below {balanceDisplayFormat($env.minimum_reserved_koin)}.  Please add reserved Koin.">
-          <WarningSharp class="text-warning" size=24 />
-        </div>
-      {/if}
     </div>
     <div class="flex flex-wrap items-start flex-1 gap-y-4">
       <div class="flex flex-col flex-1 mr-1">
@@ -66,7 +55,7 @@
         <span class="w-full badge badge-outline bg-base-100 border-none shadow text-xs tooltip tooltip-top sm:tooltip-left flex items-center" data-tip="Depositors should expect an APY of {(pool.apy * 100).toFixed(2)}% with KOIN reburned every {intervalDisplayFormat(pool.parameters.payment_period)}">
           <span class="text-xs text-[8px] font-semibold pr-1">APY:</span> <span>{(pool.apy * 100).toFixed(2)}%</span>
         </span>
-        <span class="w-full badge badge-outline bg-base-100 border-none shadow text-xs tooltip tooltip-top sm:tooltip-left flex items-center" data-tip="Depositors receive {(pool.sponsorsPercentage() / 1000).toFixed(2)}% of their profit (about {(pool.sponsorsApy * 100).toFixed(2)}% APY) as VAPOR">
+        <span class="w-full badge badge-outline bg-base-100 border-none shadow text-xs tooltip tooltip-top sm:tooltip-left flex items-center" data-tip="This pool allocates {(pool.sponsorsPercentage() / 1000).toFixed(2)}% of profit as VAPOR (about {(pool.sponsorsApy * 100).toFixed(2)}% APY). Remaining Vapor can be claimed for KOIN.">
           <span class="inline-block w-3 mr-2">{@html vaporLogo}</span><CaretForward class="inline hidden" size="12px" />{(pool.sponsorsApy * 100).toFixed(2)}%
         </span>
         <!-- <button class="btn btn-xs btn-ghost w-full">View</button> -->

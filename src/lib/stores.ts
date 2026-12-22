@@ -7,7 +7,11 @@ import { poolsRead } from './utils';
 export const connectedAddress = persistable("connectedAddress", "");
 export const users = persistable("users", <{[address: string]:User}>{});
 export const user = writable(get(users)[get(connectedAddress)] ?? new User());
-export const rpcs = writable([new Endpoint("api.koinos.io"),new Endpoint("harbinger-api.koinos.io", true),new Endpoint("api.koinosblocks.com")]);
+export const rpcs = writable([
+  new Endpoint("api.koinos.io"),
+  // new Endpoint("harbinger-api.koinos.io", true), // 2026-12-22: not working as testnet anymore. TODO: set new testnet endpoint
+  // new Endpoint("api.koinosblocks.com") // 2026-12-22: disabled until we solve the problem of vortex haccker attack
+]);
 export const wallet = writable(new Wallet());
 export const ownedPools: Writable<Pool[]> = writable([]);
 export const pool = writable(new Pool());

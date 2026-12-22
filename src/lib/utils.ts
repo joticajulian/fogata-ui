@@ -1,14 +1,111 @@
 
-import { Signer, Contract, Provider, Serializer, utils, Transaction } from "koilib";
+import { Signer, Contract, Provider, Serializer, utils, Transaction, Multicall } from "koilib";
 import * as kondor from "kondor-js";
 import { env, ownedPools, rcLimit, toasts, user, users, approvedPools, submittedPools, poolsOwner, cachedAddresses } from "$lib/stores";
-import { Pool, PoolParams, Toast, TransactionAllowance, User } from "$lib/types";
+import { Pool, PoolParams, PoolState, Toast, TransactionAllowance, User, Wallet } from "$lib/types";
 import { get } from "svelte/store";
 import poolAbiJson from "$lib/fogata-abi.json";
 import poolsAbiJson from "$lib/pools-abi.json";
 import pobAbiJson from "$lib/pob-proto.json";
 import sponsorsAbiJson from "$lib/sponsors-proto.json";
 import type { Abi, TransactionJson, TransactionJsonWait, TransactionReceipt } from "koilib";
+
+const MULTICALL_TESTNET_ID = "1MM9ydA8SdgXvCTH3LdQ5FS8JvHijCmGSg";
+const MAX_MULTICALL_CALLS = 40;
+
+export type MulticallRequest = {
+  contractId: string;
+  abi: Abi;
+  method: string;
+  args?: unknown;
+};
+
+export type ApyGlobals = {
+  totalKoin: bigint;
+  totalVhp: bigint;
+  pobConsensusParams: any;
+  pobMetadata: any;
+};
+
+export type RefreshPoolsOptions = {
+  userAddress?: string;
+  ownedAddresses?: string[];
+  includeMana?: boolean;
+  includePoolState?: boolean;
+  includeUserPoolData?: boolean;
+};
+
+const decodedResult = (result: any) => {
+  if (!result || result instanceof Error) { return undefined; }
+  return result;
+};
+
+const uint64Value = (result: any): bigint => {
+  return BigInt(decodedResult(result)?.value || 0);
+};
+
+const isComputeLimitError = (error: unknown): boolean => {
+  const message = String((error as any)?.message || error || "");
+  return message.includes("compute bandwidth limit exceeded") || message.includes("-1013");
+};
+
+const getRpcProvider = (): Provider => {
+  const storedUser = get(user);
+  const rpc = storedUser.selectedRpcUrl || storedUser.customRpc.url;
+  if (!rpc) { throw new Error("No rpc"); }
+  return new Provider([addHttps(rpc)]);
+};
+
+const executeMulticall = async (requests: MulticallRequest[]): Promise<any[]> => {
+  const provider = getRpcProvider();
+  const contractsById = new Map<string, Contract>();
+  for (const request of requests) {
+    if (!contractsById.has(request.contractId)) {
+      contractsById.set(request.contractId, new Contract({
+        id: request.contractId,
+        provider,
+        abi: request.abi,
+      }));
+    }
+  }
+  const multicall = new Multicall({
+    provider,
+    contracts: Array.from(contractsById.values()),
+    ...(get(env).testnet ? { id: MULTICALL_TESTNET_ID } : {}),
+  });
+  for (const request of requests) {
+    const contract = contractsById.get(request.contractId)!;
+    await multicall.add(contract.functions[request.method], request.args ?? {});
+  }
+  return multicall.call();
+};
+
+const multicallChunk = async (requests: MulticallRequest[]): Promise<any[]> => {
+  if (requests.length === 0) { return []; }
+  try {
+    return await executeMulticall(requests);
+  } catch (error) {
+    if (requests.length > 1 && isComputeLimitError(error)) {
+      const middle = Math.ceil(requests.length / 2);
+      const [left, right] = await Promise.all([
+        multicallChunk(requests.slice(0, middle)),
+        multicallChunk(requests.slice(middle)),
+      ]);
+      return [...left, ...right];
+    }
+    throw error;
+  }
+};
+
+export const multicallRead = async (requests: MulticallRequest[]): Promise<any[]> => {
+  if (requests.length === 0) { return []; }
+  const chunks: MulticallRequest[][] = [];
+  for (let i = 0; i < requests.length; i += MAX_MULTICALL_CALLS) {
+    chunks.push(requests.slice(i, i + MAX_MULTICALL_CALLS));
+  }
+  const chunkResults = await Promise.all(chunks.map((chunk) => multicallChunk(chunk)));
+  return chunkResults.flat();
+};
 
 
 
@@ -19,16 +116,23 @@ export const updateStoredObjectFormats = () => {
 export const populateOwnedPools = () => {
   let pools: Pool[] = [];
   get(user).ownedPools.forEach(poolAddress => {
-    let p = new Pool(poolAddress);
-    p.loadPublicKey();
-    pools.push(p);
+    pools.push(new Pool(poolAddress));
   });
   ownedPools.set(pools);
 }
-export const readPoolsOwner = () => {
-  poolsRead("get_owner", {}).then(result => {
-    poolsOwner.set(result?.account);
-  });
+export const readPoolsOwner = async () => {
+  try {
+    const currentEnv = get(env);
+    const [result] = await multicallRead([{
+      contractId: currentEnv.pools_address,
+      abi: koilibAbi(poolsAbiJson),
+      method: "get_owner",
+      args: {},
+    }]);
+    poolsOwner.set(decodedResult(result)?.account);
+  } catch (error) {
+    console.log("Error in readPoolsOwner: " + error);
+  }
 }
 export function userIsPoolsOwner() {
   return (get(user).address === get(poolsOwner));
@@ -40,25 +144,187 @@ export const cacheSystemContractAddresses = async () => {
   cachedAddresses.set({koin: k, pob: p, vhp: v});
   user.set(get(user));  // cause an update in the env since it’s derived from user (this could be cleaner)
 }
-export const loadFogataPools = () => {
-  return Promise.all([
-    poolsRead("get_approved_pools", {limit: 200}).then(result => {
-      let pools: Pool[] = [];
-      result?.value?.forEach((pool: {account: string, submission_time: string}) => {
-        pools.push(new Pool(pool.account));
-      });
-      approvedPools.set(pools);
-      Promise.resolve();
-    }),
-    poolsRead("get_submitted_pools", {limit: 200}).then(result => {
-      let pools: Pool[] = [];
-      result?.value?.forEach((pool: {account: string, submission_time: string}) => {
-        pools.push(new Pool(pool.account));
-      });
-      submittedPools.set(pools);
-      Promise.resolve();
-    })
+const poolsFromListResult = (result: any): Pool[] => {
+  let pools: Pool[] = [];
+  decodedResult(result)?.value?.forEach((pool: {account: string, submission_time: string}) => {
+    pools.push(new Pool(pool.account));
+  });
+  return pools;
+}
+const reusePoolInstances = (addresses: Pool[], existing: Pool[]): Pool[] => {
+  return addresses.map((pool) => existing.find((item) => item.address === pool.address) || pool);
+}
+export const loadFogataPools = async () => {
+  try {
+    const currentEnv = get(env);
+    const poolsAbi = koilibAbi(poolsAbiJson);
+    const [approved, submitted, owner] = await multicallRead([
+      { contractId: currentEnv.pools_address, abi: poolsAbi, method: "get_approved_pools", args: {limit: 200} },
+      { contractId: currentEnv.pools_address, abi: poolsAbi, method: "get_submitted_pools", args: {limit: 200} },
+      { contractId: currentEnv.pools_address, abi: poolsAbi, method: "get_owner", args: {} },
+    ]);
+    approvedPools.set(reusePoolInstances(poolsFromListResult(approved), get(approvedPools)));
+    submittedPools.set(reusePoolInstances(poolsFromListResult(submitted), get(submittedPools)));
+    poolsOwner.set(decodedResult(owner)?.account);
+  } catch (error) {
+    console.log("Error in loadFogataPools: " + error);
+  }
+}
+
+export const refreshPools = async (pools: Pool[], options: RefreshPoolsOptions = {}) => {
+  const instances = pools.filter((pool) => pool.address);
+  if (instances.length === 0) { return; }
+
+  const currentEnv = get(env);
+  const poolAbi = koilibAbi(poolAbiJson);
+  const pobAbi = koilibAbi(pobAbiJson);
+  const addresses = [...new Set(instances.map((pool) => pool.address))];
+  const ownedAddresses = new Set(options.ownedAddresses || []);
+  const requests: MulticallRequest[] = [
+    { contractId: currentEnv.koin_address, abi: utils.tokenAbi, method: "totalSupply", args: {} },
+    { contractId: currentEnv.vhp_address, abi: utils.tokenAbi, method: "totalSupply", args: {} },
+    { contractId: currentEnv.pob_address, abi: pobAbi, method: "get_consensus_parameters", args: {} },
+    { contractId: currentEnv.pob_address, abi: pobAbi, method: "get_metadata", args: {} },
+  ];
+
+  type PoolRequestIndex = {
+    params: number;
+    reserved: number;
+    koin: number;
+    vhp: number;
+    publicKey: number;
+    userReserved?: number;
+    state?: number;
+    userBalance?: number;
+    collectPrefs?: number;
+  };
+  const indexByAddress = new Map<string, PoolRequestIndex>();
+
+  for (const address of addresses) {
+    const poolRequests: PoolRequestIndex = {
+      params: requests.length,
+      reserved: requests.length + 1,
+      koin: requests.length + 2,
+      vhp: requests.length + 3,
+      publicKey: requests.length + 4,
+    };
+    requests.push(
+      { contractId: address, abi: poolAbi, method: "get_pool_params", args: {} },
+      { contractId: address, abi: poolAbi, method: "get_all_reserved_koin", args: {} },
+      { contractId: currentEnv.koin_address, abi: utils.tokenAbi, method: "balanceOf", args: { owner: address } },
+      { contractId: currentEnv.vhp_address, abi: utils.tokenAbi, method: "balanceOf", args: { owner: address } },
+      { contractId: currentEnv.pob_address, abi: pobAbi, method: "get_public_key", args: { producer: address } },
+    );
+    if (options.userAddress && ownedAddresses.has(address)) {
+      poolRequests.userReserved = requests.length;
+      requests.push({ contractId: address, abi: poolAbi, method: "get_reserved_koin", args: { account: options.userAddress } });
+    }
+    if (options.includePoolState) {
+      poolRequests.state = requests.length;
+      requests.push({ contractId: address, abi: poolAbi, method: "get_pool_state", args: {} });
+    }
+    if (options.includeUserPoolData && options.userAddress) {
+      poolRequests.userBalance = requests.length;
+      poolRequests.collectPrefs = requests.length + 1;
+      requests.push(
+        { contractId: address, abi: poolAbi, method: "balance_of", args: { account: options.userAddress } },
+        { contractId: address, abi: poolAbi, method: "get_collect_koin_preferences", args: { account: options.userAddress } },
+      );
+    }
+    indexByAddress.set(address, poolRequests);
+  }
+
+  const results = await multicallRead(requests);
+  const globals: ApyGlobals = {
+    totalKoin: uint64Value(results[0]),
+    totalVhp: uint64Value(results[1]),
+    pobConsensusParams: decodedResult(results[2])?.value,
+    pobMetadata: decodedResult(results[3])?.value,
+  };
+
+  for (const pool of instances) {
+    const index = indexByAddress.get(pool.address);
+    if (!index) { continue; }
+    const params = decodedResult(results[index.params]);
+    if (params) {
+      pool.parameters = { ...new PoolParams(), ...params };
+      if (!pool.parameters.beneficiaries) { pool.parameters.beneficiaries = []; }
+    }
+    pool.reservedKoin = uint64Value(results[index.reserved]);
+    pool.wallet.balances.koin = uint64Value(results[index.koin]);
+    pool.wallet.balances.vhp = uint64Value(results[index.vhp]);
+    pool.nodePublicKey = decodedResult(results[index.publicKey])?.value || "";
+    if (index.userReserved !== undefined) {
+      pool.userReservedKoin = uint64Value(results[index.userReserved]);
+    }
+    if (index.state !== undefined) {
+      pool.state = { ...new PoolState(), ...decodedResult(results[index.state]) };
+    }
+    if (index.userBalance !== undefined) {
+      const balance = decodedResult(results[index.userBalance]);
+      pool.userBalanceKoin = BigInt(balance?.koin_amount ?? "0");
+      pool.userBalanceVhp = BigInt(balance?.vhp_amount ?? "0");
+      pool.userBalanceVapor = BigInt(balance?.vapor_amount ?? "0");
+      pool.userBalance = pool.userBalanceKoin + pool.userBalanceVhp;
+    }
+    if (index.collectPrefs !== undefined && options.userAddress) {
+      const rawParameters = decodedResult(results[index.collectPrefs]);
+      pool.collectKoinPreferences.account = rawParameters?.account || options.userAddress;
+      pool.collectKoinPreferences.all_after_virtual = BigInt(rawParameters?.all_after_virtual || 0);
+      pool.collectKoinPreferences.percentage_koin = rawParameters?.percentage_koin || 0;
+    }
+    await pool.calculateApy(globals);
+    pool.loaded = true;
+  }
+
+  if (options.includeMana) {
+    await Promise.all(instances.map(async (pool) => {
+      pool.wallet.balances.mana = BigInt(await getAccountRc(pool.address)) || BigInt(0);
+    }));
+  }
+}
+
+export const refreshPoolPage = async (pool: Pool, userWallet: Wallet, userAddress?: string) => {
+  await refreshPools([pool], {
+    userAddress,
+    includeMana: true,
+    includePoolState: true,
+    includeUserPoolData: !!userAddress,
+  });
+  if (userAddress) {
+    await userWallet.loadBalances(userAddress);
+  }
+}
+
+export const loadWalletBalances = async (wallet: Wallet, address: string, includeVapor = true) => {
+  const currentEnv = get(env);
+  const requests: MulticallRequest[] = [
+    { contractId: currentEnv.koin_address, abi: utils.tokenAbi, method: "balanceOf", args: { owner: address } },
+    { contractId: currentEnv.vhp_address, abi: utils.tokenAbi, method: "balanceOf", args: { owner: address } },
+  ];
+  if (includeVapor) {
+    requests.push({ contractId: currentEnv.sponsors_address, abi: utils.tokenAbi, method: "balanceOf", args: { owner: address } });
+  }
+  const results = await multicallRead(requests);
+  wallet.balances.koin = uint64Value(results[0]);
+  wallet.balances.vhp = uint64Value(results[1]);
+  if (includeVapor) {
+    wallet.balances.vapor = uint64Value(results[2]);
+  }
+  wallet.balances.mana = BigInt(await getAccountRc(address)) || BigInt(0);
+}
+
+export const refreshSponsorsContract = async (sponsorsAddress: string, sponsorsWallet: Wallet): Promise<bigint> => {
+  const currentEnv = get(env);
+  const results = await multicallRead([
+    { contractId: currentEnv.koin_address, abi: utils.tokenAbi, method: "balanceOf", args: { owner: sponsorsAddress } },
+    { contractId: currentEnv.vhp_address, abi: utils.tokenAbi, method: "balanceOf", args: { owner: sponsorsAddress } },
+    { contractId: currentEnv.sponsors_address, abi: utils.tokenAbi, method: "totalSupply", args: {} },
   ]);
+  sponsorsWallet.balances.koin = uint64Value(results[0]);
+  sponsorsWallet.balances.vhp = uint64Value(results[1]);
+  sponsorsWallet.balances.mana = BigInt(await getAccountRc(sponsorsAddress)) || BigInt(0);
+  return uint64Value(results[2]);
 }
 
 // run by each $page every time the user store changes so our localStorage users stay updated
@@ -106,6 +372,19 @@ export const addressOfContractNamed = async (name: string) => {
   const storedUser = get(user);
   const rpc = storedUser.selectedRpcUrl || storedUser.customRpc.url;
   const provider = new Provider([addHttps(rpc)]);
+  // hardcoded addresses to reduce RPC calls
+  const knownContracts = {
+    koin: "19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK",
+    vhp: "12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq",
+    pob: "159myq5YUhhoVWu3wsHKHiJYKPKGUrGiyv",
+    governance: "19qj51eTbSFJYU7ZagudkpxPgNSzPMfdPX",
+    resources: "1HGN9h47CzoFwU2bQZwe6BYoX4TM6pXc4b",
+    claim: "18zw3ZokdfHtudzaWAUnU4tUvKzKiJeN76",
+    name_service: "19WxDJ9Kcvx4VqQFkpwVmwVEy1hMuwXtQE",
+  };
+  if (knownContracts[name]) {
+    return knownContracts[name];
+  }
   const result = await provider.invokeGetContractAddress(name);
   return result.value.address;
 }

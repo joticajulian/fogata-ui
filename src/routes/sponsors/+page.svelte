@@ -89,7 +89,7 @@
 		<Card>
 			<h1 class="text-3xl sm:text-4xl mt-4 text-center font-semibold">Claim KOIN for Vapor</h1>
 			<p class="text-sm text-center max-w-2xl mt-6 mx-auto opacity-80">
-				The Sponsors program is no longer active. It has been replaced by the Koinos Fund System, which is funded by the blockchain itself and serves the same purpose of supporting the Koinos community.
+				The Sponsors program is no longer active. It has been replaced by the <a class="link" href="https://kfs.koinscan.com/" target="_blank" rel="noopener">Koinos Fund System</a>, which is funded by the blockchain itself and serves the same purpose of supporting the Koinos community.
 			</p>
 			<p class="text-sm text-center max-w-2xl mt-4 mx-auto opacity-80">
 				If you still hold Vapor, you can claim it here to recover the KOIN that was contributed.

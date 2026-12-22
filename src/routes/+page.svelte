@@ -227,7 +227,12 @@
       {#if $user.nodes.length == 0}
         <div class="text-lg font-semibold">Start your own mining pool</div>
         <div class="mt-4">
-          If you run a node, you can easily turn it into a mining pool, which will help pay for the node.  The first step is to create and start your node, then enter its public key here.
+          New pools are created on Fogata V2. Join
+          <a class="link" href="https://www.koinscan.com/fogata" target="_blank" rel="noopener">koinscan.com/fogata</a>
+          to list a new pool. If you already operate a Fogata pool on this site, you can still add your node public key here.
+        </div>
+        <div class="mt-3 flex gap-3 flex-wrap">
+          <a class="btn btn-secondary text-secondary-content h-8 min-h-8" href="https://www.koinscan.com/fogata" target="_blank" rel="noopener">Join Fogata V2</a>
         </div>
       {:else}
         <div class="text-lg font-semibold">Your nodes:</div>
@@ -237,6 +242,13 @@
             {#if i < ($user.nodes.length-1)}<div class="h-[1px] bg-base-300 mx-4"></div>{/if}
           {/each}
         </div> 
+      {/if}
+      {#if $user.nodes.length > 0}
+        <div class="mt-4">
+          New pools are created on Fogata V2. Join
+          <a class="link" href="https://www.koinscan.com/fogata" target="_blank" rel="noopener">koinscan.com/fogata</a>
+          to list a new pool.
+        </div>
       {/if}
       <div class="mt-3 flex gap-3 flex-wrap">
         <button class="btn btn-secondary text-secondary-content h-8 min-h-8" on:click={() => {showNodeInstructions()}}>How to run a node</button>
@@ -279,10 +291,11 @@
         <span class="text-lg font-semibold">Sponsors program update</span>
       </div>
       <div class="mt-8">
-        <p>The Sponsors program is no longer active. It has been replaced by the Koinos Fund System, which is funded by the blockchain itself and serves the same purpose of supporting the Koinos community. If you still hold Vapor, you can claim it to recover the KOIN that was contributed.</p>
+        <p>The Sponsors program is no longer active. It has been replaced by the <a class="link" href="https://kfs.koinscan.com/" target="_blank" rel="noopener">Koinos Fund System</a>, which is funded by the blockchain itself and serves the same purpose of supporting the Koinos community. If you still hold Vapor, you can claim it to recover the KOIN that was contributed.</p>
       </div>
-      <div class="mt-8">
+      <div class="mt-8 flex gap-3 flex-wrap">
         <a class="btn btn-secondary text-secondary-content h-8 min-h-8" href="sponsors">Claim KOIN</a>
+        <a class="btn btn-outline h-8 min-h-8" href="https://kfs.koinscan.com/" target="_blank" rel="noopener">Koinos Fund System</a>
       </div>
     </Card>
   </section>
@@ -298,7 +311,7 @@
       },
       {
         q: "How are pools listed on Fogata?",
-        a: "Fogata lists the pools that have already been approved. New pools are no longer submitted or approved for listing."
+        a: "Fogata lists the pools that have already been approved. New pools are created on <a class=\"link\" href=\"https://www.koinscan.com/fogata\" target=\"_blank\" rel=\"noopener\">Fogata V2</a>."
       },
       {
         q: "How do I withdraw koin from a pool?",
@@ -306,7 +319,7 @@
       },
       {
         q: "What happened to the Sponsors program?",
-        a: "The Sponsors program is no longer active. It has been replaced by the Koinos Fund System, which is funded by the blockchain itself and serves the same purpose of supporting the Koinos community. If you still hold Vapor, you can claim it to recover the KOIN that was contributed."
+        a: "The Sponsors program is no longer active. It has been replaced by the <a class=\"link\" href=\"https://kfs.koinscan.com/\" target=\"_blank\" rel=\"noopener\">Koinos Fund System</a>, which is funded by the blockchain itself and serves the same purpose of supporting the Koinos community. If you still hold Vapor, you can claim it to recover the KOIN that was contributed."
       },
 
     ]} />

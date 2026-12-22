@@ -9,7 +9,7 @@
       {faq.q}
     </div>
     <div class="collapse-content"> 
-      <p>{faq.a}</p>
+      <p>{@html faq.a}</p>
     </div>
   </div>
 {/each}

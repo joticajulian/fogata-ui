@@ -3,10 +3,10 @@
 	import Header from '$lib/Header.svelte';
 	import Card from '$lib/Card.svelte';
 	import vaporLogo from '$lib/images/vapor-icon.svg?raw';
-	import { approvedPools, connectedAddress, env, ownedPools, submittedPools, user, wallet } from '$lib/stores.js';
+	import { approvedPools, connectedAddress, env, ownedPools, user, wallet } from '$lib/stores.js';
 	import { onDestroy, onMount } from 'svelte';
 	import PoolCreator from '$lib/PoolCreator.svelte';
-	import { pobWrite, populateOwnedPools, updateStoredObjectFormats, updateUsers, loadFogataPools, poolsWrite, readPoolsOwner, userIsPoolsOwner, intervalDisplayFormat, balanceTooltipFormat, cacheSystemContractAddresses, refreshPools } from '$lib/utils';
+	import { pobWrite, populateOwnedPools, updateStoredObjectFormats, updateUsers, loadFogataPools, intervalDisplayFormat, balanceTooltipFormat, cacheSystemContractAddresses, refreshPools } from '$lib/utils';
 	import PoolListElement from '$lib/PoolListElement.svelte';
 	import type { KoinosNode } from '$lib/types';
 	import NodeElement from '$lib/NodeElement.svelte';
@@ -23,7 +23,6 @@
   let poolReservedKoinEditor: any = null;
   let nodePicker: any = null;
   let confirmModal: any = null;
-  let showSubmittedPools: boolean = false;
 
 	// data from the load function in +page.ts
 	export let data: any;
@@ -52,7 +51,6 @@
     await cacheSystemContractAddresses();
     updateStoredObjectFormats();
     populateOwnedPools();
-    readPoolsOwner();
     await loadFogataPools();
     
 		load();
@@ -64,19 +62,10 @@
 
 	async function load() {
     const poolsToRefresh = [...$approvedPools, ...$ownedPools];
-    if (showSubmittedPools) {
-      poolsToRefresh.push(...$submittedPools);
-    }
     try {
-      await refreshPools(poolsToRefresh, {
-        userAddress: $user.address,
-        ownedAddresses: $ownedPools.map(pool => pool.address),
-      });
+      await refreshPools(poolsToRefresh);
       $approvedPools = $approvedPools;
       $ownedPools = $ownedPools;
-      if (showSubmittedPools) {
-        $submittedPools = $submittedPools;
-      }
     } catch (err) {
     }
 		if ($user.address) {
@@ -101,41 +90,8 @@
     }
     confirmModal.show();
   }
-  function submitPool(address: string) {
-    confirmModal.title = "Submit pool for listing on Fogata?";
-    confirmModal.positiveActionName = "Submit Pool";
-    confirmModal.message = "Your node will be reviewed for efficacy and security. This transaction will consume mana.";
-    confirmModal.buttonAction = () => {
-      poolsWrite("submit_pool", {account: address}, "pool submission").then((transaction) => {
-        transaction?.wait("byBlock", 30000).then(() => { loadFogataPools(); });
-      });
-    }
-    confirmModal.show();
-  }
-  function delistPool(address: string) {
-    confirmModal.title = "Remove pool from Fogata?";
-    confirmModal.positiveActionName = "Remove Pool";
-    confirmModal.message = "The pool will be removed for all Fogata users. Any depositors to this pool may be unable to withdraw. Pool address: "+address+".";
-    confirmModal.buttonAction = () => {
-      poolsWrite("remove_pool", {account: address}, "pool removal").then((transaction) => {
-        transaction?.wait("byBlock", 30000).then(() => { loadFogataPools(); });
-      });
-    }
-    confirmModal.show();
-  }
-  function approvePool(address: string) {
-    confirmModal.title = "Approve pool for listing on Fogata?";
-    confirmModal.positiveActionName = "Approve Pool";
-    confirmModal.message = "Once the pool is approved, it will become visible on Fogata and is more likely to receive deposits.";
-    confirmModal.buttonAction = () => {
-      poolsWrite("approve_pool", {account: address}, "pool approval").then((transaction) => {
-        transaction?.wait("byBlock", 30000).then(() => { loadFogataPools(); });
-      });
-    }
-    confirmModal.show();
-  }
   function showPoolStats(address: string) {
-    const p = $submittedPools.find(x => x.address == address) || $approvedPools.find(x => x.address == address) ||  $ownedPools.find(x => x.address == address);
+    const p = $approvedPools.find(x => x.address == address) ||  $ownedPools.find(x => x.address == address);
     if (p===undefined) { return; }
     confirmModal.title = "Pool information";
     confirmModal.positiveActionName = "Hide";
@@ -256,37 +212,11 @@
         <!-- <span class="ml-4 text-sm font-normal opacity-75">How to pick <InformationCircleSharp class="inline" size="16" /></span></div> -->
 
       <div class="rounded-xl bg-base-200 mt-2">
-        {#each $approvedPools.sort((a, b) => (a.sponsorsPercentage() < b.sponsorsPercentage()) ? 1 : -1) as pool, i}
-          <PoolListElement administered={userIsPoolsOwner()} listingState={pool.listingState($approvedPools, $submittedPools)} delistAction={delistPool} statsAction={showPoolStats} pool={pool} />
+        {#each $approvedPools.sort((a, b) => (a.sponsorsPercentage() < b.sponsorsPercentage()) ? 1 : -1) as pool, i (pool.address)}
+          <PoolListElement statsAction={showPoolStats} pool={pool} />
           {#if i < ($approvedPools.length-1)}<div class="h-[1px] bg-base-300 mx-4"></div>{/if}
         {/each}
       </div>
-
-      <button class="btn btn-sm btn-ghost btn-secondary opacity-50 mt-8 mr-auto" on:click={() => {showSubmittedPools = !showSubmittedPools; load();}}>
-        {#if !showSubmittedPools}
-          Show other submitted pools <svg fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="w-4 h-4 ml-2 mb-1" viewBox="0 0 24 24"><path d="M5 11l7 7 7 -7"></path></svg>
-        {:else}
-          Hide other submitted pools <svg fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="w-4 h-4 ml-2 mb-1" viewBox="0 0 24 24"><path d="M5 18l7 -7 7 7"></path></svg>
-        {/if}
-      </button>
-      {#if showSubmittedPools}
-        <div class="mt-8">
-          <span class="text-lg font-semibold">Other pools:</span>
-          <div class="my-4 alert alert-warning shadow-lg">
-            <div>
-              <svg xmlns="http://www.w3.org/2000/svg" class="stroke-current flex-shrink-0 h-6 w-6" fill="none" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg>
-              <span class="">These pools have not been reviewed.  Do not interact with these pools unless you understand the risk or trust the pool.</span>
-            </div>
-          </div>
-          
-          <div class="rounded-xl bg-base-200 mt-2">
-            {#each $submittedPools.sort((a, b) => (a.sponsorsPercentage() < b.sponsorsPercentage()) ? 1 : -1) as pool, i}
-              <PoolListElement administered={userIsPoolsOwner()} listingState={pool.listingState($approvedPools, $submittedPools)} delistAction={delistPool} approveAction={approvePool} statsAction={showPoolStats} pool={pool} />
-              {#if i < ($submittedPools.length-1)}<div class="h-[1px] bg-base-300 mx-4"></div>{/if}
-            {/each}
-          </div>
-        </div>
-      {/if}
     </Card>
 
 
@@ -324,16 +254,14 @@
         </div>
       {:else}
         <div class="rounded-xl bg-base-200 mt-2">
-          {#each $ownedPools as pool, i}
+          {#each $ownedPools as pool, i (pool.address)}
             <PoolListElement
               pool={pool}
               owned={true}
-              listingState={pool.listingState($approvedPools, $submittedPools)}
               editAction={editPool}
               manageReservedKoinAction={manageReservedKoin}
               linkAction={linkPoolWithNode}
               removeAction={removePool}
-              submitAction={submitPool}
               statsAction={showPoolStats}
             />
             {#if i < ($ownedPools.length-1)}<div class="h-[1px] bg-base-300 mx-4"></div>{/if}
@@ -369,8 +297,8 @@
         a: "Fogata reads the current mining diffuculty from the Proof of Burn system contract.  This difficulty is used along with the total number of claimed Koin to estimate the amount of Koin the pool will generate in one year.  Note: The estimated APY will vary over time as the mining difficulty is constantly adjusted."
       },
       {
-        q: "How does pool approval work?",
-        a: "If you create a pool that meets the requirements (your pool must be linked with a running a block producer), you will be prompted to submit the pool for approval.  The approval is handled on-chain, so by submitting, you’re adding your pool address to a queue in a smart contract.  A fogata admin will verify the pool is a genuine fogata pool and uploaded to previously-unused address, and has sole discretion to approve or reject the pool.  Once approved, it appears on the main list, and can be interacted with."
+        q: "How are pools listed on Fogata?",
+        a: "Fogata lists the pools that have already been approved. New pools are no longer submitted or approved for listing."
       },
       {
         q: "How do I withdraw koin from a pool?",

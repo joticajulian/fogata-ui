@@ -2,10 +2,10 @@
 	import Header from '$lib/Header.svelte';
 	import Stake from '$lib/Stake.svelte';
 	import Stats from '$lib/Stats.svelte';
-	import { approvedPools, wallet, pool, user, env, ownedPools, submittedPools } from '$lib/stores';
+	import { approvedPools, wallet, pool, user, env, ownedPools } from '$lib/stores';
 	import { page } from '$app/stores';
 	import { onDestroy, onMount } from 'svelte';
-	import { cacheSystemContractAddresses, hideConnectionToast, loadFogataPools, populateOwnedPools, readPoolsOwner, refreshPoolPage, showConnectionToast, updateStoredObjectFormats, updateUsers } from '$lib/utils';
+	import { cacheSystemContractAddresses, hideConnectionToast, loadFogataPools, populateOwnedPools, refreshPoolPage, showConnectionToast, updateStoredObjectFormats, updateUsers } from '$lib/utils';
 	import { Pool } from '$lib/types';
 
 	updateStoredObjectFormats();
@@ -22,7 +22,6 @@
 	onMount(async () => {
     await cacheSystemContractAddresses();
     await loadFogataPools();
-		readPoolsOwner();
 		knownPool = Boolean($approvedPools.find(x => x.address == $page.params.id) || $ownedPools.find(x => x.address == $page.params.id));
 		knownPoolChecked = true;
 		// if (!knownPool) { return; }	// unapproved pools are ok now

@@ -1,7 +1,7 @@
 
 import { Signer, Contract, Provider, Serializer, utils, Transaction, Multicall } from "koilib";
 import * as kondor from "kondor-js";
-import { env, ownedPools, rcLimit, toasts, user, users, approvedPools, submittedPools, poolsOwner, cachedAddresses } from "$lib/stores";
+import { env, ownedPools, rcLimit, toasts, user, users, approvedPools, cachedAddresses } from "$lib/stores";
 import { Pool, PoolParams, PoolState, Toast, TransactionAllowance, User, Wallet } from "$lib/types";
 import { get } from "svelte/store";
 import poolAbiJson from "$lib/fogata-abi.json";
@@ -29,7 +29,6 @@ export type ApyGlobals = {
 
 export type RefreshPoolsOptions = {
   userAddress?: string;
-  ownedAddresses?: string[];
   includeMana?: boolean;
   includePoolState?: boolean;
   includeUserPoolData?: boolean;
@@ -120,23 +119,6 @@ export const populateOwnedPools = () => {
   });
   ownedPools.set(pools);
 }
-export const readPoolsOwner = async () => {
-  try {
-    const currentEnv = get(env);
-    const [result] = await multicallRead([{
-      contractId: currentEnv.pools_address,
-      abi: koilibAbi(poolsAbiJson),
-      method: "get_owner",
-      args: {},
-    }]);
-    poolsOwner.set(decodedResult(result)?.account);
-  } catch (error) {
-    console.log("Error in readPoolsOwner: " + error);
-  }
-}
-export function userIsPoolsOwner() {
-  return (get(user).address === get(poolsOwner));
-}
 export const cacheSystemContractAddresses = async () => {
   const k = await addressOfContractNamed("koin");
   const p = await addressOfContractNamed("pob");
@@ -157,17 +139,27 @@ const reusePoolInstances = (addresses: Pool[], existing: Pool[]): Pool[] => {
 export const loadFogataPools = async () => {
   try {
     const currentEnv = get(env);
-    const poolsAbi = koilibAbi(poolsAbiJson);
-    const [approved, submitted, owner] = await multicallRead([
-      { contractId: currentEnv.pools_address, abi: poolsAbi, method: "get_approved_pools", args: {limit: 200} },
-      { contractId: currentEnv.pools_address, abi: poolsAbi, method: "get_submitted_pools", args: {limit: 200} },
-      { contractId: currentEnv.pools_address, abi: poolsAbi, method: "get_owner", args: {} },
+    const [approved] = await multicallRead([
+      { contractId: currentEnv.pools_address, abi: koilibAbi(poolsAbiJson), method: "get_approved_pools", args: {limit: 200} },
     ]);
     approvedPools.set(reusePoolInstances(poolsFromListResult(approved), get(approvedPools)));
-    submittedPools.set(reusePoolInstances(poolsFromListResult(submitted), get(submittedPools)));
-    poolsOwner.set(decodedResult(owner)?.account);
   } catch (error) {
     console.log("Error in loadFogataPools: " + error);
+  }
+}
+
+export const loadReservedKoinForManagement = async (pool: Pool, userAddress?: string) => {
+  const poolAbi = koilibAbi(poolAbiJson);
+  const requests: MulticallRequest[] = [
+    { contractId: pool.address, abi: poolAbi, method: "get_all_reserved_koin", args: {} },
+  ];
+  if (userAddress) {
+    requests.push({ contractId: pool.address, abi: poolAbi, method: "get_reserved_koin", args: { account: userAddress } });
+  }
+  const results = await multicallRead(requests);
+  pool.reservedKoin = uint64Value(results[0]);
+  if (userAddress) {
+    pool.userReservedKoin = uint64Value(results[1]);
   }
 }
 
@@ -179,7 +171,6 @@ export const refreshPools = async (pools: Pool[], options: RefreshPoolsOptions =
   const poolAbi = koilibAbi(poolAbiJson);
   const pobAbi = koilibAbi(pobAbiJson);
   const addresses = [...new Set(instances.map((pool) => pool.address))];
-  const ownedAddresses = new Set(options.ownedAddresses || []);
   const requests: MulticallRequest[] = [
     { contractId: currentEnv.koin_address, abi: utils.tokenAbi, method: "totalSupply", args: {} },
     { contractId: currentEnv.vhp_address, abi: utils.tokenAbi, method: "totalSupply", args: {} },
@@ -189,11 +180,8 @@ export const refreshPools = async (pools: Pool[], options: RefreshPoolsOptions =
 
   type PoolRequestIndex = {
     params: number;
-    reserved: number;
     koin: number;
     vhp: number;
-    publicKey: number;
-    userReserved?: number;
     state?: number;
     userBalance?: number;
     collectPrefs?: number;
@@ -203,22 +191,14 @@ export const refreshPools = async (pools: Pool[], options: RefreshPoolsOptions =
   for (const address of addresses) {
     const poolRequests: PoolRequestIndex = {
       params: requests.length,
-      reserved: requests.length + 1,
-      koin: requests.length + 2,
-      vhp: requests.length + 3,
-      publicKey: requests.length + 4,
+      koin: requests.length + 1,
+      vhp: requests.length + 2,
     };
     requests.push(
       { contractId: address, abi: poolAbi, method: "get_pool_params", args: {} },
-      { contractId: address, abi: poolAbi, method: "get_all_reserved_koin", args: {} },
       { contractId: currentEnv.koin_address, abi: utils.tokenAbi, method: "balanceOf", args: { owner: address } },
       { contractId: currentEnv.vhp_address, abi: utils.tokenAbi, method: "balanceOf", args: { owner: address } },
-      { contractId: currentEnv.pob_address, abi: pobAbi, method: "get_public_key", args: { producer: address } },
     );
-    if (options.userAddress && ownedAddresses.has(address)) {
-      poolRequests.userReserved = requests.length;
-      requests.push({ contractId: address, abi: poolAbi, method: "get_reserved_koin", args: { account: options.userAddress } });
-    }
     if (options.includePoolState) {
       poolRequests.state = requests.length;
       requests.push({ contractId: address, abi: poolAbi, method: "get_pool_state", args: {} });
@@ -250,13 +230,8 @@ export const refreshPools = async (pools: Pool[], options: RefreshPoolsOptions =
       pool.parameters = { ...new PoolParams(), ...params };
       if (!pool.parameters.beneficiaries) { pool.parameters.beneficiaries = []; }
     }
-    pool.reservedKoin = uint64Value(results[index.reserved]);
     pool.wallet.balances.koin = uint64Value(results[index.koin]);
     pool.wallet.balances.vhp = uint64Value(results[index.vhp]);
-    pool.nodePublicKey = decodedResult(results[index.publicKey])?.value || "";
-    if (index.userReserved !== undefined) {
-      pool.userReservedKoin = uint64Value(results[index.userReserved]);
-    }
     if (index.state !== undefined) {
       pool.state = { ...new PoolState(), ...decodedResult(results[index.state]) };
     }
@@ -283,6 +258,92 @@ export const refreshPools = async (pools: Pool[], options: RefreshPoolsOptions =
     }));
   }
 }
+
+export type PoolProductionLevel = "red" | "yellow" | "green";
+
+export type PoolProductionStatus = {
+  production: number;
+  level: PoolProductionLevel;
+  lastBlockTime: number | null;
+};
+
+const getLastBlocksProduced = async (address: string) => {
+  const provider = getRpcProvider();
+  const regsPerCall = 30;
+  let seqNum: string | null = null;
+  for (let page = 0; page < 30; page++) {
+    const result = await provider.call<{
+      values?: {
+        seq_num: string;
+        block?: { header: { timestamp: string } };
+      }[];
+    }>("account_history.get_account_history", {
+      address,
+      ascending: false,
+      limit: regsPerCall,
+      irreversible: false,
+      seq_num: seqNum,
+    });
+    if (!result?.values?.length) { return []; }
+    const blocks = result.values.filter((val) => !!val.block).map((val) => val.block!);
+    if (blocks.length > 0) { return blocks; }
+    seqNum = result.values[result.values.length - 1].seq_num;
+    if (Number(seqNum) === 0) { return []; }
+  }
+  return [];
+};
+
+const productionLevel = (production: number): PoolProductionLevel => {
+  if (production < 15) { return "red"; }
+  if (production < 70) { return "yellow"; }
+  return "green";
+};
+
+export const checkPoolProduction = async (address: string): Promise<PoolProductionStatus> => {
+  const currentEnv = get(env);
+  const pobAbi = koilibAbi(pobAbiJson);
+  const [vhpResult, metadataResult, consensusResult] = await multicallRead([
+    { contractId: currentEnv.vhp_address, abi: utils.tokenAbi, method: "balanceOf", args: { owner: address } },
+    { contractId: currentEnv.pob_address, abi: pobAbi, method: "get_metadata", args: {} },
+    { contractId: currentEnv.pob_address, abi: pobAbi, method: "get_consensus_parameters", args: {} },
+  ]);
+
+  const vhpBalance = Number(uint64Value(vhpResult));
+  const metadata = decodedResult(metadataResult)?.value;
+  const consensus = decodedResult(consensusResult)?.value;
+  if (!metadata?.difficulty || vhpBalance <= 0) {
+    return { production: 0, level: "red", lastBlockTime: null };
+  }
+
+  const difficulty = Number("0x" + utils.toHexString(utils.decodeBase64url(metadata.difficulty)));
+  const quantumLength = Number(consensus?.quantum_length || 10);
+  const timeToProduce = Math.floor((quantumLength * difficulty) / vhpBalance);
+  const blocks = await getLastBlocksProduced(address);
+  if (blocks.length === 0 || timeToProduce <= 0) {
+    return { production: 0, level: "red", lastBlockTime: null };
+  }
+
+  const firstBlock = blocks[blocks.length - 1];
+  const lastBlock = blocks[0];
+  const firstTime = Number(firstBlock.header.timestamp);
+  const lastTime = Number(lastBlock.header.timestamp);
+  const now = Date.now();
+  const deltaTime = now - lastTime;
+  const historicalAverage = blocks.length > 1
+    ? (lastTime - firstTime) / (blocks.length - 1)
+    : timeToProduce;
+
+  // Use the slower of recent pace and time since the last block.
+  // A long shutdown must not be averaged away across older blocks.
+  const averageTimeToProduce = Math.max(historicalAverage, deltaTime, 1);
+
+  const production = (timeToProduce * 100) / averageTimeToProduce;
+  return {
+    production,
+    level: productionLevel(production),
+    lastBlockTime: lastTime,
+  };
+};
 
 export const refreshPoolPage = async (pool: Pool, userWallet: Wallet, userAddress?: string) => {
   await refreshPools([pool], {

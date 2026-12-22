@@ -1,24 +1,22 @@
 <script lang="ts">
   import { EllipsisVertical, CaretForward} from 'svelte-ionicons';
-	import { PoolListingState, type Pool } from './types';
+	import type { Pool } from './types';
 	import vaporLogo from '$lib/images/vapor-icon.svg?raw';
-	import { intervalDisplayFormat } from './utils';
+	import { checkPoolProduction, intervalDisplayFormat, type PoolProductionStatus } from './utils';
 	import { fade, scale, slide } from 'svelte/transition';
   export let pool: Pool;
   export let owned: boolean = false;
-  export let administered: boolean = false;
   export let editAction: any = () => {};
   export let linkAction: any = () => {};
   export let removeAction: any = () => {};
-  export let submitAction: any = () => {};
   export let manageReservedKoinAction: any = () => {};
-  export let delistAction: any = () => {};
-  export let approveAction: any = () => {};
   export let statsAction: any = () => {};
-  export let listingState: PoolListingState = PoolListingState.Unknown;
 
   const descriptionMaxLength = 95;
   let showMore = false;
+  let checkingStatus = false;
+  let statusError = false;
+  let productionStatus: PoolProductionStatus | null = null;
 
   function truncate( str: string, n: number, useWordBoundary: boolean ){
     if (str.length <= n) { return str; }
@@ -27,6 +25,30 @@
       ? subString.slice(0, subString.lastIndexOf(" ")) 
       : subString) + "…";  // leave space for a 'more' button
   };
+
+  async function checkStatus() {
+    if (checkingStatus) { return; }
+    checkingStatus = true;
+    statusError = false;
+    try {
+      productionStatus = await checkPoolProduction(pool.address);
+    } catch (error) {
+      productionStatus = null;
+      statusError = true;
+    }
+    checkingStatus = false;
+  }
+
+  function statusTooltip(status: PoolProductionStatus): string {
+    const production = status.production.toFixed(2);
+    if (status.level === "red") {
+      return `Not producing blocks (${production}% of expected production)`;
+    }
+    if (status.level === "yellow") {
+      return `Low block production (${production}% of expected production)`;
+    }
+    return `Producing blocks (${production}% of expected production)`;
+  }
 </script>
 
 <div class="flex flex-col p-4">
@@ -58,11 +80,20 @@
         <span class="w-full badge badge-outline bg-base-100 border-none shadow text-xs tooltip tooltip-top sm:tooltip-left flex items-center" data-tip="This pool allocates {(pool.sponsorsPercentage() / 1000).toFixed(2)}% of profit as VAPOR (about {(pool.sponsorsApy * 100).toFixed(2)}% APY). Remaining Vapor can be claimed for KOIN.">
           <span class="inline-block w-3 mr-2">{@html vaporLogo}</span><CaretForward class="inline hidden" size="12px" />{(pool.sponsorsApy * 100).toFixed(2)}%
         </span>
-        <!-- <button class="btn btn-xs btn-ghost w-full">View</button> -->
-        <!-- <span class="badge badge-secondary text-xs text-neutral tooltip flex items-center" data-tip="Depositors receive {(pool.sponsorsPercentage() / 1000).toFixed(2)}% of their profit (about {(pool.sponsorsApy * 100).toFixed(2)}% APY) as VAPOR">
-          <span class="inline-block w-3 mr-1">{@html vaporLogo}</span><CaretForward class="inline hidden" size="12px" />{(pool.sponsorsApy * 100).toFixed(2)}%
-        </span>
-        <span><span class="text-xs ml-3">APY:</span> <span class="tooltip tooltip-left before:whitespace-pre-wrap before:content-[attr(data-tip)]" data-tip="Depositors should expect an APY of {(pool.apy * 100).toFixed(2)}% with KOIN reburned every {intervalDisplayFormat(pool.parameters.payment_period)}. Total fee including Sponsors program: {(pool.beneficiariesPercentage() / 1000).toFixed(2)}%">{(pool.apy * 100).toFixed(2)}%</span></span> -->
+        <button
+          class="btn btn-outline w-full h-6 min-h-0 px-3 rounded-full text-xs gap-1.5 tooltip tooltip-top sm:tooltip-left"
+          type="button"
+          on:click={checkStatus}
+          disabled={checkingStatus}
+          data-tip={productionStatus ? statusTooltip(productionStatus) : statusError ? "Could not check block production" : "Check whether this pool is producing blocks"}
+        >
+          {#if productionStatus}
+            <span class="inline-block w-2 h-2 rounded-full {productionStatus.level === 'red' ? 'bg-error' : productionStatus.level === 'yellow' ? 'bg-warning' : 'bg-success'}"></span>
+          {:else if statusError}
+            <span class="inline-block w-2 h-2 rounded-full bg-error"></span>
+          {/if}
+          {#if checkingStatus}Checking{:else}Status{/if}
+        </button>
       </div>
     </div>
 
@@ -74,48 +105,15 @@
       <ul tabindex="0" class="dropdown-content z-[1] menu p-2 shadow-lg bg-base-100 dark:bg-base-200 rounded-box w-60">
         <li><a href="/pools/{pool.address}">Open pool</a></li>
         <li><a on:click={() => statsAction(pool.address)}>Show pool stats</a></li>
-        <li><a target="_blank" rel="noopener" href="https://koiner.app/addresses/{pool.address}/rewards">Recent blocks</a></li>
         {#if owned}
           <li><a on:click={() => editAction(pool.address)}>Edit pool</a></li>
-          {#if !pool.nodePublicKey}
-            <li><a on:click={() => linkAction(pool.address)}>Link to block producer</a></li>
-          {:else}
-            <li><a on:click={() => linkAction(pool.address)}>Change block producer</a></li>
-          {/if}
+          <li><a on:click={() => linkAction(pool.address)}>Link or change block producer</a></li>
           <li><a on:click={() => removeAction(pool.address)}>Remove pool from list</a></li>
           <li><a on:click={() => manageReservedKoinAction(pool.address)}>Manage reserved Koin</a></li>
         {/if}
-        {#if !owned && administered}
-          <li><a on:click={() => delistAction(pool.address)}>Remove pool</a></li>
-          {#if listingState == PoolListingState.Submitted}
-            <li><a on:click={() => approveAction(pool.address)}>Approve pool</a></li>
-          {/if}
-        {/if}
       </ul>
     </div>
-      <!-- <div class="dropdown dropdown-end flex-none">
-        <label tabindex="0" class="btn btn-circle btn-ghost"><EllipsisVertical class="" size="24" /></label>
-        <ul tabindex="0" class="dropdown-content z-[1] menu p-2 shadow-lg bg-base-100 dark:bg-base-200 rounded-box w-60">
-
-        </ul>
-      </div> -->
   </div>
-  {#if owned && listingState == PoolListingState.Eligible}
-    <div class="flex justify-center items-center mt-6 gap-3">
-      This Pool may be eligible for listing on Fogata.
-      <button class="btn btn-sm btn-accent" on:click={() => submitAction(pool.address)}>Submit now</button>
-    </div>
-  {/if}
-  {#if owned && listingState == PoolListingState.Submitted}
-    <div class="flex justify-center items-center mt-6 gap-3">
-      This pool has been submitted and is awaiting approval.
-    </div>
-  {/if}
-  {#if owned && listingState == PoolListingState.Ineligible}
-    <div class="flex justify-center items-center mt-6 gap-3">
-      This pool is not eligible for listing on Fogata. Make sure it is linked to a block producer.
-    </div>
-  {/if}
 </div>
 
 <style></style>

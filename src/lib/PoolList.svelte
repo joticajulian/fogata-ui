@@ -6,7 +6,7 @@
 </script>
 
   <div class="text-lg font-semibold">{title}</div>
-  {#each pools as pool}
+  {#each pools as pool (pool.address)}
     <PoolListElement pool={pool} />
   {/each}
 

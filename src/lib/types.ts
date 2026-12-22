@@ -1,15 +1,7 @@
-import { balanceToFloat, loadWalletBalances, pobRead, poolRead, refreshPools, refreshSponsorsContract, tokenTotalSupply, type ApyGlobals } from "$lib/utils";
+import { balanceToFloat, loadReservedKoinForManagement, loadWalletBalances, pobRead, poolRead, refreshPools, refreshSponsorsContract, tokenTotalSupply, type ApyGlobals } from "$lib/utils";
 import { env, user } from "$lib/stores";
 import { get } from "svelte/store";
 import { utils, type Abi } from "koilib";
-
-export enum PoolListingState {
-  Unknown,
-  Ineligible,
-  Eligible,
-  Submitted,
-  Listed
-}
 
 export class Pool {
   constructor(
@@ -25,7 +17,6 @@ export class Pool {
     public userBalanceVapor = BigInt(0),
     public userReservedKoin = BigInt(0),
     public wallet: Wallet = new Wallet(),
-    public nodePublicKey: string = "",
     public reservedKoin = BigInt(0),
     public loaded: boolean = false
   ) { }
@@ -36,14 +27,8 @@ export class Pool {
     this.parameters = await poolRead(this.address, "get_pool_params", {});
     Promise.resolve();
 	}
-  public loadPublicKey = async () => {
-    this.nodePublicKey = await pobRead("get_public_key", {"producer": this.address});
-    Promise.resolve();
-  }
-  public loadReservedKoin = async () => {
-    const val = await poolRead(this.address, "get_all_reserved_koin", {});
-    this.reservedKoin = BigInt(val?.value || 0);
-    Promise.resolve();
+  public loadReservedKoin = async (userAddress?: string) => {
+    await loadReservedKoinForManagement(this, userAddress);
   }
   public loadCollectKoinPreferences = async (address: string) => {
     const rawParameters = await poolRead(this.address, "get_collect_koin_preferences", {account: address});
@@ -62,16 +47,6 @@ export class Pool {
       combinedBeneficiaryPercentage += beneficiary.percentage || 0;
     });
     return combinedBeneficiaryPercentage;
-  }
-  public isListingEligible(): boolean {
-    return (!!this.nodePublicKey);
-    // return (!!this.nodePublicKey && this.sponsorsPercentage() > 0);
-  }
-  public listingState(approvedPools: Pool[], submittedPools: Pool[]): PoolListingState {
-    if (approvedPools.some(e => e.address === this.address)) { return PoolListingState.Listed; }
-    if (submittedPools.some(e => e.address === this.address)) { return PoolListingState.Submitted; }
-    if (!this.loaded) { return PoolListingState.Unknown; } // probably not loaded, but also could have no beneficiaries
-    return this.isListingEligible() ? PoolListingState.Eligible : PoolListingState.Ineligible;
   }
   public calculateApy = async (globals?: ApyGlobals) => {
     // calculate apy
@@ -133,10 +108,6 @@ export class Pool {
 
     this.sponsorsApy = (this.sponsorsPercentage() / 100000) * totalApy;
 		this.apy = participantApy;
-
-    if (!this.nodePublicKey) {
-      this.apy = 0;
-    }
   }
 }
 export class TransactionAllowanceArgs {

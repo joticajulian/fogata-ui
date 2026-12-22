@@ -7,7 +7,12 @@
 	import { WarningOutline } from 'svelte-ionicons';
 	import type { Writable } from 'svelte/store';
 
-  export const show = () => {
+  export const show = async () => {
+    const currentPool = $pools?.find(x => x.address == address);
+    if (currentPool) {
+      await currentPool.loadReservedKoin($user.address);
+      if (pools) { pools.set($pools); }
+    }
     (document.getElementById("modal-"+instanceId) as HTMLInputElement).checked = true;
   }
   export let pools: Writable<Pool[]> | null = null;
